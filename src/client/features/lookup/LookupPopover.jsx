@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useIsoLayoutEffect } from '#client/core/hooks.js'
 import { useSharedSelector } from '#client/core/store.js'
 import { playTts, useTtsState } from '#client/core/tts.js'

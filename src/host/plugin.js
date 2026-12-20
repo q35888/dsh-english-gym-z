@@ -65,7 +65,13 @@ export function createEnglishGym(ctx, rawConfig) {
   const offWeeklyEvents = weekly.onEvent((event, payload) => weeklySseHub.broadcast(event, payload))
 
   const getSummary = (opts = {}) =>
-    buildSummary({ dir, conf, weeklySvc: weekly, sessionId: (opts && opts.sessionId) || '' })
+    buildSummary({
+      dir,
+      conf,
+      weeklySvc: weekly,
+      sessionId: (opts && opts.sessionId) || '',
+      wordSrs: (opts && opts.wordSrs) || null,
+    })
 
   const handler = createRouter({
     ctx,
@@ -111,6 +117,7 @@ export function createEnglishGym(ctx, rawConfig) {
       coach.stopWatcher()
       weekly.close()
       word.clearQuestion()
+      tts.close()
       closeDb(dir)
     },
   }

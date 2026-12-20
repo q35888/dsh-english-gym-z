@@ -13,6 +13,7 @@ import {
   loadWordBank,
   makeBankId,
   resolveActiveBank,
+  resolveActiveBankMeta,
   saveWordBank,
 } from './wordBanks.js'
 import { parseWordBank, summarizeParse } from './wordImport.js'
@@ -35,6 +36,7 @@ import {
   readWordReviewStreak,
   savePendingWord,
   saveWordMorpheme,
+  summarizeBankMemoryFromDb,
   upsertWordMemory,
   writeWordBankId,
   writeWordRecent,
@@ -49,7 +51,6 @@ import {
   normalizeWordKey,
   pickWordSrs,
   previewWordRatings,
-  summarizeBankMemory,
 } from './wordSrs.js'
 import { scrubExample } from './wordText.js'
 
@@ -118,7 +119,7 @@ export function createWordService({ dir, ctx = null, conf = null, getReasoningEf
     const wordMemory = getAllWordMemory(dir)
     const wordRecent = readWordRecent(dir)
     const wordReviewStreak = readWordReviewStreak(dir)
-    const srsStats = summarizeBankMemory(bank.entries, wordMemory, now)
+    const srsStats = summarizeBankMemoryFromDb(dir, bank.id, now)
     // 老客户端不接收答案；学习卡只发给支持分阶段练习的新客户端。
     const settings = normalizeSettings(readSettings(dir))
     const learningMode = options?.learning === true ? settings.wordLearningMode : 'test'
@@ -288,8 +289,8 @@ export function createWordService({ dir, ctx = null, conf = null, getReasoningEf
       }
     })
 
-    const bank = resolveActiveBank(dir)
-    const srsStats = summarizeBankMemory(bank ? bank.entries : [], getAllWordMemory(dir), now)
+    const activeBankId = resolveActiveBankMeta(dir).id
+    const srsStats = summarizeBankMemoryFromDb(dir, activeBankId, now)
 
     return {
       correct,
@@ -336,8 +337,8 @@ export function createWordService({ dir, ctx = null, conf = null, getReasoningEf
     })
 
     const ratingPreviews = previewWordRatings(pending.beforeMem || null, { now, requestRetention })
-    const bank = resolveActiveBank(dir)
-    const srsStats = summarizeBankMemory(bank ? bank.entries : [], getAllWordMemory(dir), Date.now())
+    const activeBankId = resolveActiveBankMeta(dir).id
+    const srsStats = summarizeBankMemoryFromDb(dir, activeBankId, Date.now())
 
     return {
       ok: true,
@@ -365,8 +366,8 @@ export function createWordService({ dir, ctx = null, conf = null, getReasoningEf
       if (pending) deletePendingWord(dir, id)
     })
 
-    const bank = resolveActiveBank(dir)
-    const srsStats = summarizeBankMemory(bank ? bank.entries : [], getAllWordMemory(dir), now)
+    const activeBankId = resolveActiveBankMeta(dir).id
+    const srsStats = summarizeBankMemoryFromDb(dir, activeBankId, now)
     return {
       ok: true,
       status: 200,

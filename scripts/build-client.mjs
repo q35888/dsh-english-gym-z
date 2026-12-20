@@ -1,6 +1,20 @@
 import * as esbuild from 'esbuild'
+import fs from 'node:fs'
 
 const watch = process.argv.includes('--watch')
+const noMinify = process.argv.includes('--no-minify')
+const minify = !watch && !noMinify
+
+const minifyCssTextPlugin = {
+  name: 'minify-css-text',
+  setup(build) {
+    build.onLoad({ filter: /\.css$/ }, async (args) => {
+      const raw = await fs.promises.readFile(args.path, 'utf8')
+      const transformed = await esbuild.transform(raw, { loader: 'css', minify: true })
+      return { contents: `export default ${JSON.stringify(transformed.code)}`, loader: 'js' }
+    })
+  },
+}
 
 const options = {
   entryPoints: ['src/client/index.js'],
@@ -13,6 +27,9 @@ const options = {
   external: ['react'],
   loader: { '.css': 'text' },
   charset: 'utf8',
+  minify,
+  keepNames: true,
+  ...(minify ? { plugins: [minifyCssTextPlugin] } : {}),
   banner: {
     js: [
       '/* Generated from src/client/ — do not edit directly. Run `npm run build:client`. */',

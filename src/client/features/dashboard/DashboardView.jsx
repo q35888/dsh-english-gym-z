@@ -38,6 +38,8 @@ export function DashboardView({ open = true, active = true }) {
   const flashTimerRef = useRef(null)
   const pendingJumpRef = useRef('')
   const histHeadRef = useRef(null)
+  const loadGenRef = useRef(0)
+  const loadAbortRef = useRef(null)
 
   useEffect(() => {
     const req = openWeeklyRequest
@@ -47,21 +49,33 @@ export function DashboardView({ open = true, active = true }) {
   }, [openWeeklyRequest])
 
   useEffect(() => {
-    return () => clearTimeout(flashTimerRef.current)
+    return () => {
+      clearTimeout(flashTimerRef.current)
+      loadAbortRef.current?.abort()
+    }
   }, [])
 
   const load = useCallback(async () => {
+    const gen = ++loadGenRef.current
+    loadAbortRef.current?.abort()
+    const ac = typeof AbortController === 'function' ? new AbortController() : null
+    loadAbortRef.current = ac
     if (!cachedDashboard) setLoading(true)
     setError('')
     try {
-      const next = await api('/dashboard')
+      const next = await api('/dashboard', ac ? { signal: ac.signal } : undefined)
+      if (gen !== loadGenRef.current || ac?.signal.aborted) return
       cachedDashboard = next
       cachedDashboardRev = store.dataRev || 0
       setData(next)
     } catch (e) {
+      if (gen !== loadGenRef.current || ac?.signal.aborted || e?.name === 'AbortError') return
       setError(e.message || '看板加载失败')
     } finally {
-      setLoading(false)
+      if (gen === loadGenRef.current) {
+        loadAbortRef.current = null
+        setLoading(false)
+      }
     }
   }, [])
 

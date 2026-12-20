@@ -6,7 +6,7 @@ export const MAX_BODY_BYTES = 5_000_000
 
 export function readBody(req) {
   return new Promise((resolve, reject) => {
-    let data = ''
+    const chunks = []
     let bytes = 0
     let settled = false
 
@@ -24,18 +24,20 @@ export function readBody(req) {
 
     req.on('data', (chunk) => {
       if (settled) return
-      const piece = typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
-      bytes += Buffer.byteLength(piece, 'utf8')
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      bytes += buf.length
       if (bytes > MAX_BODY_BYTES) {
-        data = ''
+        chunks.length = 0
         if (typeof req.resume === 'function') req.resume()
         finishReject(new HttpError(413, '请求体过大，单次上传不能超过 5MB'))
         return
       }
-      data += piece
+      chunks.push(buf)
     })
     req.on('end', () => {
       if (settled) return
+      // 全部 chunk 拼合后再统一按 UTF-8 解码，避免多字节字符跨包截断损坏。
+      const data = chunks.length ? Buffer.concat(chunks, bytes).toString('utf8') : ''
       if (!data.trim()) {
         finishResolve({})
         return
@@ -46,9 +48,11 @@ export function readBody(req) {
         finishReject(new HttpError(400, '请求体 JSON 格式无效'))
       }
     })
-    req.on('error', () => finishResolve({}))
-    req.on('aborted', () => finishResolve({}))
-    req.on('close', () => finishResolve({}))
+    req.on('error', (err) => finishReject(new HttpError(400, (err && err.message) || '请求体读取失败')))
+    req.on('aborted', () => finishReject(new HttpError(400, '请求已中断')))
+    req.on('close', () => {
+      if (!req.readableEnded) finishReject(new HttpError(400, '请求连接已提前关闭'))
+    })
   })
 }
 

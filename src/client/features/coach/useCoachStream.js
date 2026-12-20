@@ -97,6 +97,16 @@ export function useCoachFeed({ open, active, sessionId }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const prevSidRef = useRef(sessionId)
+  const loadGenRef = useRef(0)
+  const loadAbortRef = useRef(null)
+  const entriesCountRef = useRef(0)
+  entriesCountRef.current = entries.length
+
+  useEffect(() => {
+    return () => {
+      loadAbortRef.current?.abort()
+    }
+  }, [])
 
   useEffect(() => {
     if (!prevSidRef.current && sessionId) {
@@ -108,7 +118,11 @@ export function useCoachFeed({ open, active, sessionId }) {
   const effectiveScope = scope === 'session' && sessionId ? 'session' : 'all'
 
   const load = useCallback(async () => {
-    setLoading((prev) => (entries.length ? prev : true))
+    const gen = ++loadGenRef.current
+    loadAbortRef.current?.abort()
+    const ac = typeof AbortController === 'function' ? new AbortController() : null
+    loadAbortRef.current = ac
+    setLoading((prev) => (entriesCountRef.current ? prev : true))
     setError('')
     try {
       const qs = new URLSearchParams({
@@ -117,7 +131,8 @@ export function useCoachFeed({ open, active, sessionId }) {
         limit: '60',
       })
       if (sessionId) qs.set('sessionId', sessionId)
-      const res = await api('/coach/entries?' + qs.toString())
+      const res = await api('/coach/entries?' + qs.toString(), ac ? { signal: ac.signal } : undefined)
+      if (gen !== loadGenRef.current || ac?.signal.aborted) return
       setEntries(Array.isArray(res.entries) ? res.entries : [])
       if (!sessionId || effectiveScope === 'session') {
         store.setCoach({
@@ -133,11 +148,15 @@ export function useCoachFeed({ open, active, sessionId }) {
         })
       }
     } catch (e) {
+      if (gen !== loadGenRef.current || ac?.signal.aborted || e?.name === 'AbortError') return
       setError((e && e.message) || '加载口语记录失败')
     } finally {
-      setLoading(false)
+      if (gen === loadGenRef.current) {
+        loadAbortRef.current = null
+        setLoading(false)
+      }
     }
-  }, [effectiveScope, modeFilter, sessionId]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [effectiveScope, modeFilter, sessionId])
 
   useEffect(() => {
     if (!open || !active) return

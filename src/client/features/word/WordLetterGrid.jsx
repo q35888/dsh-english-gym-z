@@ -11,6 +11,7 @@ export function WordLetterGrid({
   busy,
   inputRefs,
   onSetCell,
+  onPasteCells,
   onKey,
 }) {
   const target = String(reference || '').toLowerCase().replace(/[^a-z]/g, '')
@@ -58,6 +59,18 @@ export function WordLetterGrid({
             disabled={fixed || answered || busy}
             aria-label={hint ? `第 ${i + 1} 个字母（提示：${hint}）` : '第 ' + (i + 1) + ' 个字母'}
             onChange={(e) => onSetCell(i, e.target.value)}
+            onPaste={
+              onPasteCells
+                ? (e) => {
+                    const text = e.clipboardData?.getData('text') || ''
+                    const letters = text.replace(/[^a-zA-Z]/g, '')
+                    if (letters.length > 1) {
+                      e.preventDefault()
+                      onPasteCells(i, letters)
+                    }
+                  }
+                : undefined
+            }
             onKeyDown={(e) => onKey(i, e)}
           />
         )

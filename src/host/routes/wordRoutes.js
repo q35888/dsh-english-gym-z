@@ -56,7 +56,7 @@ export function createWordRoutes({ word, getSummary }) {
       handler: async ({ req, res }) => {
         const body = await readBody(req)
         const result = word.checkWord(body || {})
-        return sendJson(res, 200, { ...result, summary: getSummary() })
+        return sendJson(res, 200, { ...result, summary: getSummary({ wordSrs: result.srsStats }) })
       },
     },
     {
@@ -65,7 +65,9 @@ export function createWordRoutes({ word, getSummary }) {
       handler: async ({ req, res }) => {
         const body = await readBody(req)
         const result = word.rateWord(body || {})
-        return sendServiceResult(res, result, () => ({ summary: getSummary() }))
+        return sendServiceResult(res, result, () => ({
+          summary: getSummary({ wordSrs: result.body && result.body.srsStats }),
+        }))
       },
     },
     {
@@ -74,7 +76,9 @@ export function createWordRoutes({ word, getSummary }) {
       handler: async ({ req, res }) => {
         const body = await readBody(req)
         const result = word.markMastered(body || {})
-        return sendServiceResult(res, result, () => ({ summary: getSummary() }))
+        return sendServiceResult(res, result, () => ({
+          summary: getSummary({ wordSrs: result.body && result.body.srsStats }),
+        }))
       },
     },
     {

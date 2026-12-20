@@ -509,6 +509,40 @@ export function useWordPractice({ open = true, bankRev = 0 } = {}) {
     }
   }
 
+  // 支持整词粘贴：按序填入非固定格并聚焦到下一空格或末位。
+  const pasteCells = (startIndex, rawText) => {
+    const letters = String(rawText || '').replace(/[^a-zA-Z]/g, '')
+    if (!letters) return
+    if (guide) setError('')
+    const current = cellsRef.current
+    const next = current.slice()
+    let cursor = startIndex
+    let lastIdx = startIndex
+    let li = 0
+    while (cursor < next.length && li < letters.length) {
+      if (guide && lesson.given[cursor]) {
+        // 粘贴整词遇到引导固定字母且字符匹配时同步前进，避免后续字母右移错位。
+        if (letters[li].toLowerCase() === String(lesson.given[cursor]).toLowerCase()) {
+          li += 1
+        }
+        cursor += 1
+        continue
+      }
+      next[cursor] = letters[li++]
+      lastIdx = cursor
+      cursor += 1
+    }
+    setCells(next)
+    let focusIdx = lastIdx
+    for (let j = cursor; j < next.length; j += 1) {
+      if (!(guide && lesson.given[j])) {
+        focusIdx = j
+        break
+      }
+    }
+    refs.current[focusIdx]?.focus()
+  }
+
   const onKey = (i, e) => {
     if (e.isComposing || e.nativeEvent?.isComposing || e.keyCode === 229) return
     if (e.key === 'Enter') {
@@ -582,6 +616,7 @@ export function useWordPractice({ open = true, bankRev = 0 } = {}) {
     retry,
     toggleReveal,
     setCell,
+    pasteCells,
     onKey,
   }
 }

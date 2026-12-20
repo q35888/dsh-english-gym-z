@@ -321,7 +321,7 @@ function isNoProxyHost(host, noProxyRaw) {
 }
 
 /** 从环境变量解析 HTTP(S) 代理配置，尊重 NO_PROXY。 */
-export function resolveProxyConfig(env = process.env, targetHost = DEFAULT_WSS_HOST) {
+export function resolveProxyConfig(env = process.env, targetHost = DEFAULT_WSS_HOST, targetPort = DEFAULT_WSS_PORT) {
   const noProxy = env.no_proxy || env.NO_PROXY || ''
   if (isNoProxyHost(targetHost, noProxy)) return null
   const raw = env.https_proxy || env.HTTPS_PROXY || env.all_proxy || env.ALL_PROXY || env.http_proxy || env.HTTP_PROXY || ''
@@ -331,7 +331,7 @@ export function resolveProxyConfig(env = process.env, targetHost = DEFAULT_WSS_H
     const u = new URL(trimmed)
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
     const port = Number(u.port) || (u.protocol === 'https:' ? 443 : 80)
-    const headers = { Host: `${targetHost}:${DEFAULT_WSS_PORT}` }
+    const headers = { Host: `${targetHost}:${targetPort}` }
     if (u.username || u.password) {
       const cred = `${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`
       headers['Proxy-Authorization'] = `Basic ${Buffer.from(cred, 'utf8').toString('base64')}`
@@ -429,6 +429,11 @@ function openProxyTunnel(proxy, targetHost, targetPort, remainingMs, signal) {
         return finish(new Error(`proxy connect rejected (${res.statusCode})`))
       }
       finish(null, socket)
+    })
+    // 代理返回 407/403/502 等普通 HTTP 响应时不触发 connect，需立即释放并失败。
+    req.on('response', (res) => {
+      res.resume()
+      finish(new Error(`proxy connect rejected (${res.statusCode || 'unknown'})`))
     })
     req.on('error', (err) => finish(err))
     req.end()
@@ -688,7 +693,8 @@ function synthesizeChunk({
               if (dateLine) {
                 const serverMs = Date.parse(dateLine.slice(dateLine.indexOf(':') + 1).trim())
                 if (Number.isFinite(serverMs)) {
-                  clockSkewSeconds += serverMs / 1000 - Date.now() / 1000
+                  // 直接覆盖偏移量，避免连续 403（限流/拦截）导致偏移倍增。
+                  clockSkewSeconds = serverMs / 1000 - Date.now() / 1000
                 }
               }
               return fail(new Error('edge tts rejected (403)'))
@@ -698,7 +704,7 @@ function synthesizeChunk({
             }
             const acceptLine = lines.find((l) => /^sec-websocket-accept\s*:/i.test(l))
             const acceptVal = acceptLine ? acceptLine.slice(acceptLine.indexOf(':') + 1).trim() : ''
-            if (acceptVal && acceptVal !== expectedAccept) {
+            if (!acceptVal || acceptVal !== expectedAccept) {
               return fail(new Error('websocket accept mismatch'))
             }
 
@@ -797,7 +803,7 @@ export async function synthesizeWithNativeEdge({
   const chunks = splitUtf8Chunks(text)
   if (!chunks.length) throw new Error('empty tts text')
 
-  const envProxy = proxy !== undefined ? proxy : resolveProxyConfig(env, host)
+  const envProxy = proxy !== undefined ? proxy : resolveProxyConfig(env, host, port)
   let resolvedProxy = envProxy
   let fromSystemProxy = false
   if (proxy === undefined && !resolvedProxy && systemProxy) {
@@ -806,6 +812,7 @@ export async function synthesizeWithNativeEdge({
       resolvedProxy = resolveProxyConfig(
         { HTTPS_PROXY: detected.url, NO_PROXY: detected.noProxy },
         host,
+        port,
       )
       fromSystemProxy = Boolean(resolvedProxy)
     }

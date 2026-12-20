@@ -22,6 +22,7 @@ const MAX_TEXT_CHARS = 1200
 const MAX_CACHE_FILES = 800
 const MAX_CACHE_BYTES = 50 * 1024 * 1024
 const CACHE_VERSION = 'v1'
+const PRUNE_EVERY_WRITES = 20
 
 const EDGE_VOICES = {
   us: 'en-US-JennyNeural',
@@ -119,7 +120,7 @@ function pruneCacheDir(cacheDir) {
 }
 
 /** 原子落盘缓存；在 Windows 上若重命名遇短暂文件锁，回退复制且不阻断本次音频交付。 */
-function persistCacheFile(tmpPath, cachedPath, cacheDir) {
+function persistCacheFile(tmpPath, cachedPath, cacheDir, schedulePrune = null) {
   try {
     fs.renameSync(tmpPath, cachedPath)
   } catch {
@@ -129,7 +130,8 @@ function persistCacheFile(tmpPath, cachedPath, cacheDir) {
       return
     }
   }
-  pruneCacheDir(cacheDir)
+  if (typeof schedulePrune === 'function') schedulePrune()
+  else pruneCacheDir(cacheDir)
 }
 
 async function synthesizeWithEdgeCli({
@@ -142,11 +144,13 @@ async function synthesizeWithEdgeCli({
   signal,
   generation,
   inflightRef,
+  activeTempFiles,
 }) {
   const voice = EDGE_VOICES[accent] || EDGE_VOICES.us
   const rateArg = EDGE_RATES[rate] || EDGE_RATES.normal
   const isWinBatch = process.platform === 'win32' && /\.(cmd|bat)$/i.test(edgeBin)
   const tmpTxtPath = isWinBatch ? `${tmpPath}.txt` : ''
+  if (tmpTxtPath && activeTempFiles) activeTempFiles.add(tmpTxtPath)
   try {
     if (isWinBatch) {
       fs.writeFileSync(tmpTxtPath, text, 'utf8')
@@ -158,7 +162,7 @@ async function synthesizeWithEdgeCli({
     } else {
       await execCliFile(
         edgeBin,
-        ['--voice', voice, `--rate=${rateArg}`, '--text', text, '--write-media', tmpPath],
+        ['--voice', voice, `--rate=${rateArg}`, `--text=${text}`, '--write-media', tmpPath],
         { signal },
       )
     }
@@ -172,7 +176,10 @@ async function synthesizeWithEdgeCli({
     return { buffer: buf, contentType: 'audio/mpeg', engine: 'edge-tts' }
   } finally {
     fs.rmSync(tmpPath, { force: true })
-    if (tmpTxtPath) fs.rmSync(tmpTxtPath, { force: true })
+    if (tmpTxtPath) {
+      fs.rmSync(tmpTxtPath, { force: true })
+      if (activeTempFiles) activeTempFiles.delete(tmpTxtPath)
+    }
   }
 }
 
@@ -223,6 +230,20 @@ export function createTtsService({
   }
   let wordPlan = null
   const activeTempFiles = new Set()
+  let writesSincePrune = 0
+  let pruneScheduled = false
+
+  function schedulePrune() {
+    writesSincePrune += 1
+    if (writesSincePrune < PRUNE_EVERY_WRITES || pruneScheduled) return
+    writesSincePrune = 0
+    pruneScheduled = true
+    // 节流并延后到下一轮事件循环，避免每次落盘阻塞全量目录扫描。
+    setImmediate(() => {
+      pruneScheduled = false
+      pruneCacheDir(cacheDir)
+    })
+  }
 
   // 测试或高级调用方显式传入 edgeTtsBin 时严格按其值决定是否启用 CLI，避免测试意外访问外网。
   const hasExplicitEdgeBin = edgeTtsBin !== null
@@ -261,7 +282,7 @@ export function createTtsService({
     const publish = (tmpPath) => {
       // 已清理的旧请求仍可交付本次音频，但不能重新填充缓存。
       if (generation !== inflight || controller?.signal.aborted) return
-      persistCacheFile(tmpPath, cachedPath, cacheDir)
+      persistCacheFile(tmpPath, cachedPath, cacheDir, schedulePrune)
     }
 
     if (hasExplicitEdgeBin) {
@@ -279,6 +300,7 @@ export function createTtsService({
           signal: controller?.signal,
           generation,
           inflightRef,
+          activeTempFiles,
         })
       } finally {
         activeTempFiles.delete(tmpPath)
@@ -301,6 +323,7 @@ export function createTtsService({
           signal: controller?.signal,
           generation,
           inflightRef,
+          activeTempFiles,
         })
       } catch (err) {
         if (controller?.signal.aborted || err?.name === 'AbortError') throw err
@@ -352,6 +375,7 @@ export function createTtsService({
             signal: controller?.signal,
             generation,
             inflightRef,
+            activeTempFiles,
           })
         } catch {
           /* 进入离线系统语音回退 */
@@ -386,7 +410,47 @@ export function createTtsService({
     throw new Error('no local speech fallback on this platform')
   }
 
-  async function synthesize(params = {}, background = false) {
+  function makeAbortError() {
+    const err = new Error('The operation was aborted')
+    err.name = 'AbortError'
+    return err
+  }
+
+  function awaitForConsumer(job, signal) {
+    if (!signal) return job.task
+    if (signal.aborted) return Promise.reject(makeAbortError())
+    const token = {}
+    job.consumers.add(token)
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        signal.removeEventListener('abort', onAbort)
+        job.consumers.delete(token)
+      }
+      const onAbort = () => {
+        cleanup()
+        // 仅当无其他前台消费者且非后台预热时，才中止底层合成。
+        if (job.consumers.size === 0 && !job.warmController) {
+          if (inflight.get(job.key) === job) inflight.delete(job.key)
+          job.controller.abort()
+        }
+        reject(makeAbortError())
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      job.task.then(
+        (val) => {
+          cleanup()
+          resolve(val)
+        },
+        (err) => {
+          cleanup()
+          reject(err)
+        },
+      )
+    })
+  }
+
+  async function synthesize(params = {}, background = false, { signal = null } = {}) {
+    if (signal?.aborted) throw makeAbortError()
     const prefs = typeof getSettings === 'function' ? getSettings() || {} : {}
     if (prefs.ttsEnabled === false) throw new HttpError(403, '语音朗读已关闭')
     const accent = normalizeTtsAccent(params.accent, prefs.ttsAccent || 'us')
@@ -420,12 +484,12 @@ export function createTtsService({
     const existing = inflight.get(key)
     if (existing) {
       if (!background) existing.warmController = null
-      return existing.task
+      return awaitForConsumer(existing, signal)
     }
 
     const generation = inflight
-    const controller = background ? new AbortController() : null
-    const job = { warmController: controller }
+    const controller = new AbortController()
+    const job = { key, controller, warmController: background ? controller : null, consumers: new Set() }
     const canOnline = !hasExplicitEdgeBin || Boolean(resolvedExplicitEdgeBin)
 
     job.task = (async () => {
@@ -444,11 +508,13 @@ export function createTtsService({
         } catch {
           // 系统声音不进磁盘缓存，只在有前台听众时回退。
           if (job.warmController) return null
+          if (controller.signal.aborted) throw makeAbortError()
           // 不向日志输出朗读文本或供应商底层诊断。
           console.warn('[english-gym] online tts failed, falling back to local speech')
         }
       }
       if (job.warmController) return null
+      if (controller.signal.aborted) throw makeAbortError()
       try {
         const fallback = await runOfflineFallback({ text, accent, rate })
         return { ...fallback, key, accent, rate }
@@ -458,11 +524,12 @@ export function createTtsService({
     })()
 
     generation.set(key, job)
-    try {
-      return await job.task
-    } finally {
+    // 仅在底层合成任务真正结束时移出 inflight，避免某个消费者提前取消时把仍有其他听众的存活任务驱逐。
+    const cleanupInflight = () => {
       if (generation.get(key) === job) generation.delete(key)
     }
+    job.task.then(cleanupInflight, cleanupInflight)
+    return await awaitForConsumer(job, signal)
   }
 
   function prepareWord(plan) {
@@ -517,10 +584,13 @@ export function createTtsService({
   function clearCache() {
     prepareWord(null)
     inflight = new Map()
+    writesSincePrune = 0
     let removedFiles = 0
     let removedBytes = 0
     try {
-      const names = fs.readdirSync(cacheDir).filter((n) => n.endsWith('.mp3') || n.endsWith('.tmp'))
+      const names = fs
+        .readdirSync(cacheDir)
+        .filter((n) => n.endsWith('.mp3') || n.endsWith('.tmp') || n.endsWith('.tmp.txt'))
       for (const name of names) {
         const full = path.join(cacheDir, name)
         if (activeTempFiles.has(full)) continue
@@ -541,5 +611,18 @@ export function createTtsService({
     return { ok: true, removedFiles, removedBytes }
   }
 
-  return { synthesize, prepareWord, getCacheStats, clearCache, cacheDir }
+  function close() {
+    prepareWord(null)
+    const prev = inflight
+    inflight = new Map()
+    for (const job of prev.values()) {
+      try {
+        job.controller?.abort()
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  return { synthesize, prepareWord, getCacheStats, clearCache, close, cacheDir }
 }

@@ -43,6 +43,9 @@ export function createCoreRoutes({ ctx, conf, dir, settings, coach, weekly, word
       handler: async ({ req, res }) => {
         const body = await readBody(req)
         const result = executeCleanup(dir, body || {})
+        if (body && (body.range === 'all' || body.clearMemory === true)) {
+          word.clearQuestion()
+        }
         if (result && result.removed && result.removed.coachEntries > 0) {
           coach.notifyCleared()
         }

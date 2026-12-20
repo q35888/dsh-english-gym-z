@@ -31,6 +31,50 @@ function mapBankMetaRow(row) {
   }
 }
 
+export function getWordBankMeta(dir, bankId) {
+  const row = getDb(dir)
+    .prepare('SELECT bank_id, name, kind, source, word_count, created_at FROM word_banks WHERE bank_id = ?')
+    .get(String(bankId))
+  return row ? mapBankMetaRow(row) : null
+}
+
+/** 纯 SQL 聚合词库 FSRS 进度统计，直接复用已由 JS 归一化的 word_key 以兼容非 ASCII 大小写。 */
+export function summarizeBankMemoryFromDb(dir, bankId, now = Date.now()) {
+  const ts = Number.isFinite(Number(now)) ? Math.trunc(Number(now)) : Date.now()
+  const row = getDb(dir)
+    .prepare(
+      `SELECT
+         COUNT(*) AS total,
+         COALESCE(SUM(CASE WHEN wm.id IS NOT NULL AND wm.mastered = 1 THEN 1 ELSE 0 END), 0) AS mastered,
+         COALESCE(SUM(CASE WHEN wm.id IS NOT NULL AND wm.mastered = 0 THEN 1 ELSE 0 END), 0) AS learning,
+         COALESCE(SUM(CASE
+           WHEN wm.id IS NOT NULL AND wm.mastered = 0 AND wm.due_at IS NOT NULL AND wm.due_at <= ?
+           THEN 1 ELSE 0
+         END), 0) AS due
+       FROM (
+         SELECT DISTINCT wbi.word_key AS word_key
+         FROM word_bank_items wbi
+         JOIN words w ON w.word_key = wbi.word_key
+         WHERE wbi.bank_id = ?
+           AND TRIM(COALESCE(wbi.word_override, w.word)) != ''
+           AND wbi.word_key != ''
+       ) items
+       LEFT JOIN word_memory wm ON wm.word_key = items.word_key`,
+    )
+    .get(ts, String(bankId || ''))
+  const total = Number(row && row.total) || 0
+  const mastered = Number(row && row.mastered) || 0
+  const learning = Number(row && row.learning) || 0
+  const due = Number(row && row.due) || 0
+  return {
+    total,
+    due,
+    learning,
+    mastered,
+    unseen: Math.max(0, total - learning - mastered),
+  }
+}
+
 export function listCustomWordBanks(dir) {
   const db = getDb(dir)
   return db

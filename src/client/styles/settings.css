@@ -351,7 +351,7 @@
   color: var(--eg-on-accent); font-weight: 600;
 }
 .eg-clean-range.is-danger.active {
-  border-color: var(--eg-bad); background: var(--eg-bad); color: #ffffff;
+  border-color: var(--eg-bad); background: var(--eg-bad); color: var(--eg-on-accent);
 }
 .eg-clean-range:disabled { opacity: .6; cursor: not-allowed; }
 .eg-clean-range:focus-visible { outline: 2px solid var(--eg-accent); outline-offset: 2px; }
@@ -390,4 +390,3 @@
 .eg-clean-confirm-actions { display: flex; align-items: center; gap: 7px; margin-left: auto; }
 .eg-clean-confirm-actions .eg-btn { min-height: 30px; height: 30px; padding: 0 12px; border-radius: 8px; }
 .eg-clean-notice { margin-top: 10px; margin-bottom: 0; }
-

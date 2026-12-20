@@ -363,22 +363,42 @@ function execFileAsync(bin, args, opts = {}) {
   })
 }
 
+const WIN_BATCH_UNSAFE_RE = /[\0\r\n%"^&|<>]/
+
+/** 校验 Windows 批处理参数，拒绝控制符与 cmd.exe 元字符以防止命令注入。 */
+export function buildWinBatchArgs(bin, args = []) {
+  const items = [bin, ...args].map((item) => String(item))
+  for (const item of items) {
+    if (WIN_BATCH_UNSAFE_RE.test(item)) {
+      throw new Error('Windows batch argument contains unsafe characters')
+    }
+  }
+  const quoted = items.map((a) => `"${a}"`).join(' ')
+  return ['/d', '/s', '/v:off', '/c', `"${quoted}"`]
+}
+
 /** 安全执行外部 CLI：Windows 下对 .cmd/.bat 走 ComSpec 包装避免 Node 22+ EINVAL。 */
-export async function execCliFile(bin, args, { timeoutMs = CLI_TIMEOUT_MS, env = process.env } = {}) {
-  const isWinBatch = process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin)
+export async function execCliFile(
+  bin,
+  args,
+  { timeoutMs = CLI_TIMEOUT_MS, env = process.env, signal, platform = process.platform } = {},
+) {
+  const isWinBatch = platform === 'win32' && /\.(cmd|bat)$/i.test(bin)
   if (isWinBatch) {
     const comspec = env.ComSpec || env.COMSPEC || 'cmd.exe'
-    const quoted = [bin, ...args].map((a) => `"${String(a).replace(/"/g, '""')}"`).join(' ')
-    return execFileAsync(comspec, ['/d', '/s', '/c', `"${quoted}"`], {
+    const batchArgs = buildWinBatchArgs(bin, args)
+    return execFileAsync(comspec, batchArgs, {
       timeout: timeoutMs,
       maxBuffer: 1024 * 1024,
       windowsHide: true,
+      ...(signal ? { signal } : {}),
     })
   }
   return execFileAsync(bin, args, {
     timeout: timeoutMs,
     maxBuffer: 1024 * 1024,
     windowsHide: true,
+    ...(signal ? { signal } : {}),
   })
 }
 
@@ -438,7 +458,8 @@ export async function synthesizeWithMacSay({
   const aiffPath = `${tmpPath}.aiff`
   const m4aPath = `${tmpPath}.m4a`
   try {
-    await execFileAsync(sayBin, ['-v', voice, '-r', rateArg, '-o', aiffPath, text], {
+    // '--' 阻止以 '-' 开头的文本被 macOS say 当作命令行选项解析。
+    await execFileAsync(sayBin, ['-v', voice, '-r', rateArg, '-o', aiffPath, '--', text], {
       timeout: timeoutMs,
       maxBuffer: 1024 * 1024,
     })

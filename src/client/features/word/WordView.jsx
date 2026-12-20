@@ -47,6 +47,7 @@ export function WordView({ open = true, bankRev = 0 } = {}) {
     retry,
     toggleReveal,
     setCell,
+    pasteCells,
     onKey,
   } = useWordPractice({ open, bankRev })
   const mainRef = useRef(null)
@@ -330,6 +331,7 @@ export function WordView({ open = true, bankRev = 0 } = {}) {
               busy={busy}
               inputRefs={refs}
               onSetCell={setCell}
+              onPasteCells={pasteCells}
               onKey={onKey}
             />
             <WordFeedback

@@ -1,4 +1,7 @@
 // 浮窗内划词 / Alt+单击取词、原句提取与防越界定位（纯函数模块）。
+import { isEditableElement } from '#client/core/text.js'
+
+export { isEditableElement }
 
 const HAS_LATIN_RE = /[A-Za-z]/
 const WORD_CHAR_RE = /[A-Za-z0-9'’-]/
@@ -12,15 +15,6 @@ const ABBREV_RE = /(?:^|[\s([{"'])(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|e\.g|i\.e
 export function clampNum(n, min, max) {
   if (max < min) return min
   return Math.min(max, Math.max(min, n))
-}
-
-export function isEditableElement(el) {
-  if (!el || typeof el !== 'object') return false
-  const tag = String(el.tagName || '').toUpperCase()
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
-  if (el.isContentEditable) return true
-  if (typeof el.closest === 'function' && el.closest('[contenteditable="true"], [contenteditable=""]')) return true
-  return false
 }
 
 export function normalizePickedText(raw) {

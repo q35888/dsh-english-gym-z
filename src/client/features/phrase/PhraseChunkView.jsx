@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react'
 import { isEditableElement } from '#client/core/text.js'
+import { playTts } from '#client/core/tts.js'
 import { bounceButton } from '#client/components/motion.js'
 import { SpeakButton } from '#client/components/SpeakButton.jsx'
 
@@ -32,12 +33,24 @@ export function PhraseChunkView({ chunkDrill, open, active }) {
   } = chunkDrill
 
   const answered = Boolean(result)
+  const beforeText = result ? result.before : card && !card.done ? card.before : ''
+  const afterText = result ? result.after : card && !card.done ? card.after : ''
+  const blankText = result ? result.correctAnswer : '______'
+  const fullSentence = answered ? `${beforeText || ''}${blankText || ''}${afterText || ''}`.trim() : ''
+  const listenKey = card && !card.done ? 'chunk-sent-' + (card.id || card.chunkKey) : ''
 
-  // Keyboard shortcuts: 1-4 to pick options when unanswered; Enter/Space to advance when answered.
+  // Keyboard shortcuts: 1-4 pick options; Enter/Space advance when answered; Alt+S speaks the full sentence.
   useEffect(() => {
     if (!open || !active || !card || card.done) return undefined
     const onKeyDown = (e) => {
-      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.isComposing || e.keyCode === 229 || e.metaKey || e.ctrlKey) return
+      if (e.altKey) {
+        if (e.code === 'KeyS' && !e.repeat && fullSentence) {
+          e.preventDefault()
+          playTts({ key: listenKey, text: fullSentence })
+        }
+        return
+      }
       const el = e.target
       const inInput = isEditableElement(el)
       if (!answered) {
@@ -57,7 +70,7 @@ export function PhraseChunkView({ chunkDrill, open, active }) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, active, card, answered, busy, chooseOption, next])
+  }, [open, active, card, answered, busy, fullSentence, listenKey, chooseOption, next])
 
   const controls = (
     <div className="eg-chunk-controls" data-nodrag="true">
@@ -126,16 +139,12 @@ export function PhraseChunkView({ chunkDrill, open, active }) {
     )
   }
 
-  const beforeText = result ? result.before : card.before
-  const afterText = result ? result.after : card.after
   const zhText = result ? result.zh : card.zh
-  const blankText = result ? result.correctAnswer : '______'
   const statusLabel = card.status === 'review' ? '复练' : '新语块'
   const options = Array.isArray(card.options) ? card.options : []
   const correctKey = result ? normOpt(result.correctAnswer) : ''
   const selectedKey = normOpt(selected)
 
-  const fullSentence = answered ? `${beforeText || ''}${blankText || ''}${afterText || ''}`.trim() : ''
   const altSentence =
     result && result.altExample
       ? `${result.altExample.before || ''}${result.altExample.answer || ''}${result.altExample.after || ''}`.trim()
@@ -168,10 +177,10 @@ export function PhraseChunkView({ chunkDrill, open, active }) {
           </div>
           {fullSentence ? (
             <SpeakButton
-              speakKey={'chunk-sent-' + (card.id || card.chunkKey)}
+              speakKey={listenKey}
               text={fullSentence}
               variant="icon"
-              title="朗读完整例句"
+              title="朗读完整例句（Alt+S）"
               ariaLabel="朗读完整例句"
             />
           ) : null}

@@ -171,17 +171,25 @@ export function PhraseView({
       </div>
       {error ? <div className="eg-err">{error}</div> : null}
       <div className="eg-foot">
-        <button
-          className={'eg-btn primary' + (busy ? ' is-loading' : '')}
-          onClick={onSubmit}
-          onPointerDown={bounceButton}
-          disabled={!canSubmit}
-        >
-          提交
-        </button>
-        <button className="eg-btn" onClick={onNext} disabled={busy}>
-          换一题
-        </button>
+        {!isStreaming && !card.id && error ? (
+          <button className="eg-btn primary" onClick={onNext} disabled={busy}>
+            重新出题
+          </button>
+        ) : (
+          <>
+            <button
+              className={'eg-btn primary' + (busy ? ' is-loading' : '')}
+              onClick={onSubmit}
+              onPointerDown={bounceButton}
+              disabled={!canSubmit}
+            >
+              提交
+            </button>
+            <button className="eg-btn" onClick={onNext} disabled={busy}>
+              换一题
+            </button>
+          </>
+        )}
         <span className="eg-kbd" title="回车提交（Shift + Enter 换行）">
           <kbd>↵</kbd>
         </span>

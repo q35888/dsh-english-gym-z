@@ -4,6 +4,7 @@ import {
   countBuiltinWordBanks,
   deleteCustomWordBank,
   getBuiltinLexiconVersion,
+  getWordBankMeta,
   listAllWordBanks,
   loadCustomWordBank,
   loadWordBankFromDb,
@@ -156,6 +157,34 @@ export function resolveActiveBank(dir, bankIdOrState) {
   const bank = loadWordBank(dir, bankId)
   if (bank) return bank
   return loadWordBank(dir, BUILTIN_BANK_ID)
+}
+
+/** 仅读取当前激活词库的轻量元数据（不加载词条列表），供 /state 等高频接口使用。 */
+export function resolveActiveBankMeta(dir, bankIdOrState) {
+  const bankId =
+    typeof bankIdOrState === 'string'
+      ? bankIdOrState
+      : bankIdOrState && typeof bankIdOrState === 'object'
+        ? bankIdOrState.wordBankId
+        : readWordBankId(dir)
+  const targetId = bankId || BUILTIN_BANK_ID
+  if (isBuiltinBankId(targetId)) {
+    ensureBuiltinWordBanks(dir)
+    const meta = getWordBankMeta(dir, targetId)
+    if (meta) return meta
+  } else if (isValidBankId(targetId)) {
+    const meta = getWordBankMeta(dir, targetId)
+    if (meta) return meta
+  }
+  ensureBuiltinWordBanks(dir)
+  return getWordBankMeta(dir, BUILTIN_BANK_ID) || {
+    id: BUILTIN_BANK_ID,
+    name: '单词',
+    count: 0,
+    source: 'builtin',
+    createdAt: null,
+    builtin: true,
+  }
 }
 
 export function makeBankId() {
